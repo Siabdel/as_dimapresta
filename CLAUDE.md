@@ -1,0 +1,157 @@
+# CLAUDE.md — `as_dimapresta`
+
+Guide pour tout agent (Claude Code ou autre) travaillant sur ce dépôt. **Mis à jour le 2026-07-22** : squelette Django + une app métier (`copro`), aucun commit. Après la vague de correctifs de démarrage (P0-1 à P0-5, P1-4/P1-5, nettoyage du mort, environnement propre), une analyse critique multi-experts a été menée le même jour ([`RAPPORT_ANALYSE_CRITIQUE_V2.md`](RAPPORT_ANALYSE_CRITIQUE_V2.md)) et sa Phase 0 ([`ROADMAP_V2.md`](ROADMAP_V2.md)) exécutée : la faille d'élévation de privilège CS sur `Action` est corrigée (validation désormais via l'action dédiée `PATCH /api/actions/{id}/valider/`, plus par PATCH générique), `IncidentViewSet` restreint en écriture à `IsGestionnaireOrSyndic` (Prestataire et CS ne peuvent plus PATCH/DELETE), les routes JWT (`/api/token/`, `/api/token/refresh/`) existent et sont vérifiées, un superuser et `copro/admin.py` (7 modèles) existent, et **le projet est passé en multi-résidence** : nouveau modèle `Residence` (FK requise sur `Projet`/`Incident`, M2M `utilisateurs`), tous les querysets scopés en plus par résidence. `copro/tests.py` : 26 tests de régression, tous verts. Il reste : peupler les résidences/prestataires réels, le frontend (JWT côté SPA, écrans au-delà du dashboard), l'audit trail, et le reste de la feuille de route V2 — voir `TODO.md`/`ROADMAP_V2.md`.
+
+Reprise à froid : **[`HANDOFF.md`](HANDOFF.md)**. Checklist de suivi à jour : **[`TODO.md`](TODO.md)**. Audit complet bug par bug (état avant Phase 0) : **[`RAPPORT_ETAT_DES_LIEUX.md`](RAPPORT_ETAT_DES_LIEUX.md)**. Analyse critique multi-experts + verdict : **[`RAPPORT_ANALYSE_CRITIQUE_V2.md`](RAPPORT_ANALYSE_CRITIQUE_V2.md)**. Feuille de route en 6 phases : **[`ROADMAP_V2.md`](ROADMAP_V2.md)**. Besoin métier validé : `docs/`.
+
+---
+
+## Le projet en une phrase
+
+Gestion de projets et suivi d'incidents pour une ou plusieurs résidences en copropriété (4 prestataires : DMR/jardinage, DAMN/sécurité, MPRO/propreté, MBleu/piscines), avec permissions cloisonnées par rôle (Prestataire/Gestionnaire local/CS/Syndic) **et par résidence** (modèle `Residence`, ajouté le 2026-07-22), traçabilité chronologique et pièces jointes.
+
+**Stack** : Django 6.0.7 · DRF 3.17 (JWT via `simplejwt`) · Celery 5.6 + Redis · PostgreSQL · `django-environ` · Vue 3 (Composition API) + Bootstrap. Venv : `/home/django/Depot/www/envDimaPrestaSuivi` — dépendances listées dans `requirements.txt` (`pip install -r requirements.txt` pour reproduire l'environnement).
+
+---
+
+## État réel — à lire avant de coder quoi que ce soit
+
+**Démarrage débloqué le 2026-07-22** — `python manage.py check` renvoie 0 erreur, `copro.urls` répond sous `/api/`. Ce qui a été corrigé :
+1. `copro/views.py:5` importait `PermissionDenied` depuis `rest_framework.permissions` (n'existe pas là) → corrigé (`rest_framework.exceptions`).
+2. `as_dimapresta/settings.py` n'avait ni `ROOT_URLCONF` ni `TEMPLATES` → les deux ajoutés.
+3. `as_dimapresta/urls.py` ne montait pas `copro.urls` → `path('api/', include('copro.urls'))` ajouté.
+4. Conséquence directe de 3. : `IncidentViewSet`/`ActionViewSet` n'avaient pas d'attribut `queryset` (seulement `get_queryset()`), ce que le router DRF exige pour déduire un `basename` — jamais visible tant que `copro.urls` n'était pas importé. Corrigé (`queryset = Model.objects.all()` ajouté ; `get_queryset()` reste seul responsable du filtrage réel par rôle).
+
+**Base de données — configurée et migrée le 2026-07-22** : `copropriete` (PostgreSQL local), connexion en peer auth via socket Unix (`USER='django'`, `PASSWORD=''`, `HOST='/var/run/postgresql'` dans `settings.py` — même convention que les projets frères sur cette machine, ex. `flux-logistique/config/.env`). `copro/migrations/0001_initial.py` puis `0002_prestataire_alter_projet_prestataire.py` générées et appliquées ; les 6 tables `copro_*` existent en base.
+
+**Validation CS — corrigée et testée le 2026-07-22** : `ActionViewSet.get_permissions()` teste désormais la condition spécifique (`partial_update` + `validation_CS` dans le body) en premier, avec `(IsCS | IsGestionnaireOrSyndic)()` — CS, Gestionnaire et Syndic peuvent tous valider une action (cahier des charges §3), Prestataire et un utilisateur sans rôle non.
+
+**Modèle `Prestataire` + permissions Prestataire — corrigés et testés le 2026-07-22** (P1-4/P1-5) : nouveau modèle `Prestataire` (`nom`, `specialite`, `contact_email`, `contact_telephone`, `utilisateur` en `OneToOneField(User, related_name='prestataire')`) ; `Projet.prestataire` pointe désormais vers `Prestataire` au lieu de `User`. `IncidentViewSet.perform_create` autorise maintenant un Prestataire à créer un incident, mais seulement sur l'un de ses propres projets (`projet.prestataire_id == user.prestataire.id`) — pas en indépendant, pas sur le projet d'un autre prestataire. `IncidentViewSet.get_queryset`/`ActionViewSet.get_queryset` corrigés au passage (filtraient par erreur sur `user` au lieu de `user.prestataire`). `copro/tests.py` : 14 tests au total, tous verts.
+
+**Nettoyage du mort + environnement — fait le 2026-07-22** : `copro/api_views.py` (corrompu, jamais importé) supprimé. `IsPrestatairePropre` (`permissions.py`) **supprimée** plutôt que branchée — voir « Fichier/classe supprimés » ci-dessous pour le raisonnement, qui a fait remonter un vrai trou de permission encore ouvert. Environnement : `django-environ` installé, tous les secrets/paramètres (`SECRET_KEY`, `DEBUG`, `DB_*`, `CORS_*`, `CELERY_*`, `TIME_ZONE`) déplacés dans `.env` (gitignoré) avec `.env.example` comme référence ; `requirements.txt` généré ; `.gitignore` propre ; `STATIC_URL`/`STATIC_ROOT`/`MEDIA_URL`/`MEDIA_ROOT` ajoutés (media servi en dev via `static()` dans `urls.py`) ; `LANGUAGE_CODE = 'fr-fr'`, `TIME_ZONE = 'Europe/Paris'` (surchargeable via `.env`).
+
+**Ce qui reste à faire, dans l'ordre (voir [`TODO.md`](TODO.md) et [`ROADMAP_V2.md`](ROADMAP_V2.md) pour la checklist complète) :**
+1. Peupler les vraies données : au moins une fiche `Residence` avec les comptes Gestionnaire/Syndic/CS rattachés (`Residence.utilisateurs`), et les 4 fiches `Prestataire` — tant que ce n'est pas fait, tous les rôles internes voient un queryset vide partout.
+2. `ValidationError` non importé dans `models.py` + `Action.clean()` jamais appelé par le serializer (P1-1, toujours ouvert).
+3. Frontend : aucune gestion de token JWT côté axios malgré les routes désormais disponibles côté backend — à ajouter avant tout écran protégé supplémentaire.
+
+*(Tranché le 2026-07-22 : le Syndic garde le droit de saisir des relevés au même titre que le Gestionnaire local — `ReleveViewSet` inchangé.)*
+
+Détail complet + bugs P1/P2 restants dans `RAPPORT_ETAT_DES_LIEUX.md` (état avant Phase 0) et `RAPPORT_ANALYSE_CRITIQUE_V2.md` (analyse du 2026-07-22, avec statut de correction à jour).
+
+## Fichier/classe supprimés — ne pas les recréer sans relire pourquoi
+
+- **`copro/api_views.py`** (supprimé) était **corrompu** (texte dupliqué/entrelacé, `SyntaxError` à l'import) et n'était référencé nulle part (`copro/urls.py` importe `.views`, pas `.api_views`). Son contenu utile (`GenericUploadView`) existe déjà, propre, dans `copro/views.py:86-115` — ne jamais le recopier comme référence si on le retrouve dans un vieux commit/backup.
+- **`IsPrestatairePropre`** (`copro/permissions.py`, supprimée) faisait doublon avec `get_queryset()` : le routeur DRF applique le queryset scopé *avant* `check_object_permissions`, donc un objet atteint via `get_object()` appartient déjà forcément au bon prestataire — brancher cette classe n'aurait rien ajouté. Elle ne distinguait pas non plus les méthodes HTTP, donc même branchée elle n'aurait pas comblé le trou qu'elle a fait remonter (`IncidentViewSet` n'empêchait ni Prestataire ni CS de `PATCH`/`DELETE` un incident — **corrigé le 2026-07-22** via `IncidentViewSet.get_permissions()`, voir `RAPPORT_ANALYSE_CRITIQUE_V2.md` #2). Si un besoin de permission par objet réapparaît (ex. un ViewSet dont `get_queryset()` ne suffit pas à scoper), écrire une nouvelle classe consciente de `request.method`, pas ressusciter celle-ci telle quelle.
+
+---
+
+## Structure de l'app `copro`
+
+```
+copro/
+  models.py        ← Residence, Prestataire, Projet, Incident, Action, Releve, PieceJointe (GenericForeignKey)
+  serializers.py   ← un ModelSerializer par modèle + ActionValidationSerializer (validation CS seule)
+  views.py         ← ViewSets DRF + GenericUploadView (upload générique par content_type/object_id)
+  permissions.py   ← IsGestionnaireOrSyndic, IsCS (IsPrestatairePropre supprimée, voir rapport P1-2/P1-3)
+  urls.py          ← DefaultRouter (projets/incidents/actions/releves/pieces-jointes) + upload/
+  tasks.py         ← generate_incident_report_pdf (Celery, reportlab) — ne persiste pas encore le PDF
+  admin.py         ← 7 modèles enregistrés (list_display/list_filter/search_fields de base)
+  management/commands/seed_groups.py ← crée les 4 groupes de rôles
+  tests.py         ← 26 tests (validation CS + faille corrigée, modèle Prestataire, création
+                       d'incident par un Prestataire, permissions Incident, scoping Residence)
+  frontend/        ← projet Vite réel (Vue 3 + Pinia + axios + Bootstrap 5), scaffoldé
+                       le 2026-07-22 — voir rapport §3.5 et section Frontend ci-dessous
+```
+
+Une seule app métier existe (`copro`) — pas d'architecture multi-vertical à ce stade. Si le projet grossit vers plusieurs domaines (ex. facturation syndic séparée de la gestion d'incidents), évaluer un découpage en apps à ce moment-là, pas avant.
+
+## Conventions à respecter
+
+### Modèles
+
+- **Statuts** : `CharField(choices=...)` avec des tuples `(valeur, label)` en français — le pattern déjà utilisé dans `models.py` (`Incident.STATUT_CHOICES`, `Action.STATUT_CHOICES`, etc.). Pas de `TextChoices`/enum externe introduit pour l'instant — rester cohérent avec l'existant tant qu'aucun besoin de state machine n'apparaît.
+- **Règle d'exclusivité `Action.incident` XOR `Action.projet`** : la validation vit dans `Action.clean()`, mais `ValidationError` doit être importé (`from django.core.exceptions import ValidationError`) et **`ActionSerializer` doit appeler `full_clean()`/valider cette règle explicitement** — DRF n'appelle jamais `Model.clean()` automatiquement.
+- **Pièces jointes** : toujours via le pattern `GenericForeignKey` déjà en place (`PieceJointe.content_type`/`object_id`), jamais une FK dédiée par modèle — c'est le mécanisme qui permet d'attacher un fichier à un Projet, un Incident ou une Action sans dupliquer le champ.
+- **`Prestataire`** : modèle dédié depuis le 2026-07-22 (`nom`, `specialite`, `contact_email`, `contact_telephone`, `utilisateur` en `OneToOneField(User, related_name='prestataire')`). `Projet.prestataire` pointe vers `Prestataire`, pas vers `User`. Pour retrouver la fiche société d'un utilisateur connecté : `request.user.prestataire` (ou `getattr(request.user, 'prestataire', None)` pour éviter l'exception si le compte n'est lié à aucune fiche). Un compte = une seule fiche prestataire pour l'instant (`OneToOneField`) — passer en `ManyToMany` seulement si plusieurs employés d'une même société doivent se connecter séparément (voir `TODO.md` §4).
+- **`Residence`** : modèle ajouté le 2026-07-22 (question ouverte « multi-résidence ? » du cahier des charges, tranchée par le commanditaire ce jour-là : oui, dès maintenant). `Projet.residence` et `Incident.residence` sont des FK **requises** (`on_delete=PROTECT`) — y compris `Incident.residence` pour un incident indépendant (sans projet). `Residence.utilisateurs` (`ManyToManyField(User, related_name='residences')`) rattache les rôles internes (Gestionnaire/Syndic/CS) aux résidences qu'ils gèrent ; un Prestataire n'a pas besoin de ce rattachement, il est déjà scopé via la propriété de ses `Projet`. Quand un `Incident` a un `projet`, `IncidentSerializer.validate()` **force** `residence = projet.residence` (ignore toute valeur envoyée par le client) — ne jamais faire confiance à une `residence` fournie par le client si un `projet` est présent.
+
+### Permissions
+
+Le rôle d'un utilisateur passe par les **groupes Django** (`user.groups.filter(name=...)`), pas par un champ dédié : `'Prestataire'`, `'Gestionnaire'`, `'Syndic'`, `'CS'`. Trois classes de permission DRF existent dans `permissions.py` :
+- `IsGestionnaireOrSyndic` — CRUD complet (Projets, Relevés).
+- `IsCS` — création d'incident, validation d'action.
+- Le filtrage réel des prestataires se fait dans `get_queryset()` de chaque ViewSet (`qs.filter(projet__prestataire=prestataire)`, où `prestataire = getattr(user, 'prestataire', None)`) — `IsPrestatairePropre` a été **supprimée** le 2026-07-22 (elle dupliquait ce filtrage sans y ajouter de valeur, voir « Fichier/classe supprimés » plus haut). Ne pas la recréer pour un besoin similaire ; écrire plutôt une permission consciente de `request.method` si un scoping objet-par-objet devient nécessaire.
+- **Scoping par résidence (ajouté le 2026-07-22)** : pour les rôles internes (CS/Gestionnaire/Syndic), `get_queryset()` de `ProjetViewSet`/`IncidentViewSet`/`ActionViewSet`/`ReleveViewSet` filtre en plus par `residence__in=user.residences.all()` — un Gestionnaire non rattaché à une résidence voit un queryset vide sur elle, quel que soit son rôle. Un Prestataire n'a pas besoin de ce filtre (déjà scopé par la propriété de ses `Projet`).
+- **Création d'incident par un Prestataire** (`IncidentViewSet.perform_create`) : autorisée depuis le 2026-07-22, mais seulement si `serializer.validated_data['projet'].prestataire_id == user.prestataire.id` — pas en incident indépendant (`projet` absent), pas sur le projet d'un autre prestataire. C'est la lecture retenue de « OUI (sur ses tickets) » (cahier des charges §3). Pour un rôle interne créant un incident, la même méthode vérifie que la `residence` ciblée (directe ou dérivée du `projet`) fait partie de `user.residences.all()`.
+- **Validation CS sur `Action`** : ne passe plus que par l'action dédiée `PATCH /api/actions/{id}/valider/` (`ActionValidationSerializer`, seul `validation_CS` en écriture), permission `[IsCS | IsGestionnaireOrSyndic]`. Le `PATCH`/`PUT` générique sur `Action` est réservé à `IsGestionnaireOrSyndic` sans exception (`validation_CS`/`date_validation` sont en lecture seule dans `ActionSerializer`) — **corrigé le 2026-07-22** après qu'un `PATCH` générique conditionné par la présence de `validation_CS` dans le body permettait à un CS de modifier d'autres champs en même temps (voir `RAPPORT_ANALYSE_CRITIQUE_V2.md` #1). Ne pas revenir à un `get_permissions()` qui décide en inspectant le contenu du payload — utiliser une action DRF dédiée pour tout comportement qui doit changer selon des champs spécifiques, pas selon l'action générique.
+- **`IncidentViewSet` écriture restreinte (corrigé le 2026-07-22)** : `update`/`partial_update`/`destroy` nécessitent `IsGestionnaireOrSyndic` — ni Prestataire ni CS ne peuvent modifier/supprimer un incident, conformément au cahier des charges §3 (« Modifier incident : NON » pour ces deux rôles). Avant ce fix, seul `IsAuthenticated` + le scoping du queryset s'appliquaient.
+
+Avant d'ajouter une règle de permission, vérifier la table de rôles dans `docs/📋 CAHIER DES CHARGES (V2 – validé).md` §3 — et si le code s'en écarte, le signaler plutôt que de trancher silencieusement (c'est exactement ce qui s'est passé pour P1-5, maintenant corrigé).
+
+### DRF
+
+- Un `ModelViewSet` par modèle, `get_queryset()` scope toujours par rôle/utilisateur (jamais `queryset = Model.objects.all()` nu dès qu'un rôle est cloisonné — voir `IncidentViewSet`/`ActionViewSet` pour le pattern).
+- `get_permissions()` peut varier par action (voir `ActionViewSet`) — **attention à l'ordre des conditions** : un `elif` qui teste un `self.action` déjà couvert par la branche `if` précédente ne se déclenchera jamais. C'était un bug réel (P0-5, corrigé le 2026-07-22) : la condition la plus spécifique doit être testée en premier. Pour combiner plusieurs rôles autorisés sur une même action, composer les permissions DRF avec `|`/`&` (`(IsCS | IsGestionnaireOrSyndic)()`) plutôt que les empiler dans la liste retournée (qui fait un ET, pas un OU).
+- Router central : `copro/urls.py` (`DefaultRouter`), à inclure depuis `as_dimapresta/urls.py` sous un préfixe `api/`.
+
+### Celery
+
+- Une seule tâche à ce jour : `generate_incident_report_pdf` (`copro/tasks.py`) — génère un PDF avec `reportlab`, ne le persiste pas. Avant d'en ajouter d'autres, décider où le résultat doit vivre (nouveau `PieceJointe` ? e-mail direct ?) plutôt que de renvoyer des octets bruts comme résultat de tâche.
+- `django-celery-beat` est installé mais absent d'`INSTALLED_APPS` — l'activer avant d'écrire une tâche planifiée (relances, rappels d'échéance).
+
+### Frontend Vue — `copro/frontend/`
+
+Projet Vite réel depuis le 2026-07-22 (Vue 3 Composition API, Pinia, axios, Bootstrap 5) :
+```bash
+cd copro/frontend
+npm run dev     # http://localhost:5173, proxy /api → http://localhost:8000
+npm run build   # → copro/static/copro/dist/ (convention app Django standard)
+```
+- Un seul écran existe (`src/components/Dashboard.vue`). Nouvelle vue → nouveau composant dans `src/components/`, et ajouter `vue-router` dès qu'il y en a deux (pas encore fait).
+- Store Pinia par domaine métier (`src/stores/incidentStore.js` existant) — un store par ressource API, pas un store fourre-tout.
+- Appels API en chemin relatif (`axios.get('/api/incidents/')`) : ça marche en dev via le proxy Vite et en prod parce que la SPA est servie par Django sur le même host — ne jamais coder une URL absolue (`http://localhost:8000/...`) en dur.
+- **Aucune gestion de token JWT côté axios pour l'instant** — à ajouter (intercepteur + refresh) une fois les routes JWT créées côté backend (voir `TODO.md` §5). Tant que ce n'est pas fait, tout appel à un endpoint protégé échouera en 401 depuis le frontend.
+- Classes Bootstrap (`container`, `row`, `card`…) directement dans les templates, CSS importé une fois dans `main.js` (`bootstrap/dist/css/bootstrap.min.css`) — pas de framework CSS supplémentaire.
+
+## Skill routing
+
+⚠️ Ce venv/dépôt partage sa stack (Django + DRF + Celery + Vue + Bootstrap) avec des projets frères (`as_shoppy_frm_v2`, `as_cmdb_inventory`…), et certains skills globaux installés (`django-pro`, `drf-api`, `celery-tasks`, `bootstrap-ui`, `vue-frontend`, `docker`, `deploiement`, `export-compta`, `realtime-sse`, `run-as-shoppy-frm`) décrivent explicitement les conventions d'**AS-Shopy FRM v2** (`core/enums.py`, `WorkflowMixin`, `ChoiceEnum`, verticaux multiples…). **Rien de tout ça n'existe dans `as_dimapresta`** — ne pas appliquer ces patterns ici (pas de `ChoiceEnum`, pas de `WorkflowMixin`, une seule app `copro`). Utiliser plutôt le skill local **`dimapresta`** (`.claude/skills/dimapresta/SKILL.md`) pour les conventions spécifiques à ce dépôt.
+
+Skills transverses (génériques, utilisables tels quels ici) :
+- Bug/erreur/comportement inattendu → `/debug-investigate` ou `/investigate`
+- Revue de code avant merge → `/review`
+- Spec/backlog → `/spec`
+- Sauvegarder/reprendre le contexte de travail → `/context-save` / `/context-restore`
+- Ship/déploiement → `/ship` ou `/land-and-deploy` (aucun Docker/CI n'existe encore ici — à mettre en place avant d'utiliser ce skill pour de vrai)
+
+## Commandes courantes
+
+```bash
+source /home/django/Depot/www/envDimaPrestaSuivi/bin/activate
+cd /home/django/Depot/www/envDimaPrestaSuivi/as_dimapresta
+
+python manage.py check               # ✅ 0 erreur depuis le 2026-07-22
+python manage.py makemigrations copro
+python manage.py migrate             # ✅ déjà appliqué (base copropriete) — sans effet si rejoué
+python manage.py runserver
+python manage.py test copro           # ✅ 26/26
+python manage.py seed_groups          # crée les 4 groupes de rôles (idempotent)
+```
+
+## Ce qui ne fonctionne pas / dette connue
+
+Voir `RAPPORT_ETAT_DES_LIEUX.md` (état avant Phase 0), `RAPPORT_ANALYSE_CRITIQUE_V2.md` (analyse à jour avec statut de correction) et `TODO.md`/`ROADMAP_V2.md` pour la liste complète et sévérité. En résumé (après Phase 0 de la roadmap V2, le 2026-07-22) : aucune donnée réelle créée (résidences/prestataires/rattachements à faire via l'admin), `ValidationError` toujours non importé dans `models.py` (P1-1), le Syndic peut saisir des relevés sans que ce soit tranché avec le commanditaire, frontend limité à un seul écran sans routeur ni gestion de token JWT côté axios, couverture de test backend toujours incomplète (rien sur `Releve`/`PieceJointe`/l'upload générique), aucune traçabilité/audit trail malgré l'exigence explicite du cahier des charges, zéro commit git.
+
+## Tests — état actuel
+
+```
+copro : 26/26 ✅
+  ActionValidationCSPermissionTests        — validation d'une Action (CS/Gestionnaire/Syndic) + faille CS corrigée
+  PrestataireModelTests                    — modèle Prestataire distinct du compte User
+  IncidentCreationByPrestataireTests       — création d'incident scopée au propre projet/résidence
+  IncidentWritePermissionTests             — PATCH/DELETE incident réservé à Gestionnaire/Syndic
+  ResidenceScopingTests                    — Projet/Incident scopés par résidence, pas seulement par rôle
+```
+
+Rien sur `Releve`/`PieceJointe`/l'upload générique, ni sur `ProjetViewSet` au-delà du scoping résidence. Tout nouveau code métier doit arriver avec ses tests dans `copro/tests.py` (ou un package `copro/tests/` si le volume le justifie) — au minimum : statut HTTP par rôle, scoping du queryset (rôle + résidence), transitions/validations invalides rejetées.

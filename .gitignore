@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Django
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+/media/
+/staticfiles/
+
+# Environnement — .env contient des secrets réels, .env.example est le seul commité
+.env
+.env.*
+!.env.example
+
+# Virtualenv (le venv de ce projet vit hors du dépôt, mais on se protège si un jour
+# quelqu'un en crée un ici par erreur)
+venv/
+env/
+.venv/
+
+# Frontend Vue/Vite (une fois scaffoldé — voir CLAUDE.md)
+node_modules/
+dist/
+.vite/
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Claude Code — settings.local.json est local au poste, pas au dépôt ;
+# .claude/skills/ (les skills du projet) reste committé.
+.claude/settings.local.json
