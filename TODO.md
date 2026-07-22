@@ -1,6 +1,6 @@
 # TODO — `as_dimapresta`
 
-*Checklist de suivi, dérivée de la priorité recommandée dans [`RAPPORT_ETAT_DES_LIEUX.md`](RAPPORT_ETAT_DES_LIEUX.md) §5. Mise à jour à chaque point traité — ne pas laisser diverger de l'état réel du code. Dernière mise à jour : 2026-07-22.*
+*Checklist de suivi, dérivée de la priorité recommandée dans [`RAPPORT_ETAT_DES_LIEUX.md`](RAPPORT_ETAT_DES_LIEUX.md) §5. Mise à jour à chaque point traité — ne pas laisser diverger de l'état réel du code. Dernière mise à jour : 2026-07-23.*
 
 ## 1. Débloquer le démarrage
 - [x] **P0-1** — corriger l'import `PermissionDenied` dans `copro/views.py` (`rest_framework.exceptions`, pas `rest_framework.permissions`). *(2026-07-22)*
@@ -14,7 +14,7 @@
 - [x] Remplacer les identifiants placeholders (`votre_user`/`votre_mdp`) dans `settings.py` → peer auth via socket Unix (`USER='django'`, `PASSWORD=''`, `HOST='/var/run/postgresql'`), même convention que les projets frères sur cette machine (`flux-logistique/config/.env`). *(2026-07-22)*
 - [x] `python manage.py makemigrations copro` → `copro/migrations/0001_initial.py` généré. *(2026-07-22)*
 - [x] `python manage.py migrate` → toutes les migrations appliquées (`admin`, `auth`, `contenttypes`, `copro`, `sessions`). *(2026-07-22)*
-- [x] Vérifié : 5 tables `copro_*` existent bien dans `copropriete` (`\dt copro_*`), `manage.py check` toujours à 0 erreur.
+- [x] Vérifié : 8 tables `copro_*` existent bien dans `copropriete` (`\dt copro_*` — 5 à l'origine, +1 avec `Prestataire`, +2 avec `Residence` dont la table intermédiaire implicite `copro_residence_utilisateurs` du M2M), `manage.py check` toujours à 0 erreur.
 - [x] Créer un superuser (`python manage.py createsuperuser --noinput`, dev local) pour pouvoir se connecter à `/admin/` et tester l'API à la main. *(2026-07-22 — identifiants dev : `admin`/`admin1234`, à changer avant tout partage de l'environnement.)*
 - [x] Enregistrer les modèles dans `copro/admin.py` (6 modèles + `Residence`, `list_display`/`list_filter`/`search_fields` de base). *(2026-07-22)*
 - [x] Tranché : connexion DB (et tous les autres secrets/paramètres d'environnement) déplacés vers `django-environ`/`.env` — voir §6. *(2026-07-22)*
@@ -54,13 +54,13 @@
 - [x] `STATIC_URL`/`STATIC_ROOT`, `MEDIA_URL`/`MEDIA_ROOT` dans `settings.py` — vérifié avec `collectstatic --dry-run` (157 fichiers statiques détectés). Servi en dev via `static()` dans `as_dimapresta/urls.py` (actif seulement si `DEBUG=True`). *(2026-07-22)*
 - [x] `TIME_ZONE`/`LANGUAGE_CODE` explicites — `fr-fr` + `Europe/Paris` (`TIME_ZONE` surchargeable via `.env`), aligné sur la convention des projets frères sur cette machine (`flux-logistique`, `as_shoppy_frm_v2`). *(2026-07-22)*
 - [ ] Limite de taille sur `PieceJointe.fichier` (20 Mo proposés dans le cahier des charges).
-- [ ] Premier commit git (le dépôt est toujours à 0 commit).
+- [x] Premier commit git — `e5ea3ef` (squelette + Phase 0) puis `4790e8f` (résidence pilote + comptes). *(2026-07-22/23)*
 
 ## 7. Dette plus lointaine (non urgente)
 - [x] Supprimer `copro/api_views.py` (fichier mort et corrompu, voir rapport). *(2026-07-22)*
 - [ ] Persister/envoyer le PDF généré par `copro/tasks.py::generate_incident_report_pdf` au lieu de renvoyer des octets bruts.
 - [ ] Traçabilité/audit trail (exigence explicite du cahier des charges, aucune implémentation à ce jour).
-- [ ] Tests — `copro/tests.py` a désormais 14 tests (validation CS §3, modèle `Prestataire`, création d'incident par un Prestataire), mais rien sur `Releve`/`PieceJointe`/l'upload générique, ni sur `ProjetViewSet` en général.
+- [ ] Tests — `copro/tests.py` a désormais 26 tests (validation CS §3 + faille d'élévation de privilège corrigée, modèle `Prestataire`, création d'incident par un Prestataire, permissions d'écriture `IncidentViewSet`, scoping par `Residence`), mais rien sur `Releve`/`PieceJointe`/l'upload générique, ni sur `ProjetViewSet` au-delà du scoping résidence.
 - [x] **Frontend Vue réel** — projet Vite scaffoldé à `copro/frontend/` (Vue 3 + Pinia + axios + Bootstrap 5). `Dashboard.vue` déplacé de `copro/components/` (supprimé) vers `copro/frontend/src/components/`, chemin d'import vers `incidentStore.js` désormais correct. `onMounted()` ajouté au composant pour déclencher `fetchIncidents()` (jamais appelé auparavant — le tableau de bord restait toujours à 0). `npm run dev` (proxy `/api` → `:8000`, port 5173) et `npm run build` (→ `copro/static/copro/dist/`) vérifiés tous les deux. `node_modules/`/`dist/` gitignorés, `package.json`/`package-lock.json` commités. *(2026-07-22)*
 - [ ] **Suite frontend** : pas d'authentification côté SPA (aucun token JWT géré par axios) — à faire une fois les routes JWT ajoutées (§5). Un seul composant (`Dashboard.vue`) — listes Projets/Incidents/Actions, formulaires de création, upload de pièces jointes restent à écrire. Pas de routeur (`vue-router`) — à ajouter dès qu'une 2e vue apparaît.
 - [ ] Dockerisation.

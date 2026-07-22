@@ -1,6 +1,6 @@
 # ROADMAP V2 — `as_dimapresta` : du squelette au produit
 
-*Plan de développement dérivé de [`RAPPORT_ANALYSE_CRITIQUE_V2.md`](RAPPORT_ANALYSE_CRITIQUE_V2.md). Complète (ne remplace pas) [`TODO.md`](TODO.md), qui reste la checklist des correctifs de démarrage. Ici : les phases pour transformer `copro` en produit livrable — architecture, admin réel, contrats API, moteur de rapports/stats, frontend complet. Mis à jour le 2026-07-22.*
+*Plan de développement dérivé de [`RAPPORT_ANALYSE_CRITIQUE_V2.md`](RAPPORT_ANALYSE_CRITIQUE_V2.md). Complète (ne remplace pas) [`TODO.md`](TODO.md), qui reste la checklist des correctifs de démarrage. Ici : les phases pour transformer `copro` en produit livrable — architecture, admin réel, contrats API, moteur de rapports/stats, frontend complet. Mis à jour le 2026-07-23.*
 
 Chaque phase liste un objectif, une checklist, un effort indicatif (S = quelques heures, M = 1-2 jours, L = 3+ jours) et ses dépendances. **Ne pas paralléliser une phase avec une dépendance non cochée.**
 
