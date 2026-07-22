@@ -33,7 +33,7 @@ Objectif : pouvoir inspecter/créer les données sans passer par le shell ou l'A
 - [x] *(Fait en Phase 0, le 2026-07-22)* Enregistrer les 7 modèles (dont `Residence`) dans `copro/admin.py` avec `list_display`/`list_filter`/`search_fields` de base.
 - [ ] `PrestataireAdmin` avec inline `Projet` (`TabularInline`) pour voir en un coup d'œil les contrats d'une société.
 - [ ] `ActionAdmin`/`IncidentAdmin` avec inline `PieceJointe` (via `GenericTabularInline` de `django.contrib.contenttypes.admin`).
-- [ ] Créer la/les fiches `Residence` réelle(s) et y rattacher (`filter_horizontal` déjà en place dans `ResidenceAdmin`) les comptes Gestionnaire/Syndic/CS existants — sans ça, ces rôles voient un queryset vide partout (voir `TODO.md` §4bis).
+- [x] *(Fait le 2026-07-23)* Résidence pilote + un compte par rôle interne rattaché via `python manage.py seed_pilot` — voir `TODO.md` §4bis. Reste à créer la/les résidence(s) réelle(s) une fois leur nom/adresse effectifs connus.
 - [ ] Créer les 4 fiches `Prestataire` réelles (DMR/jardinage, DAMN/sécurité, MPRO/propreté, MBleu/piscines) — via l'admin, ou une fixture `copro/fixtures/prestataires.json` + `loaddata` (préférable : reproductible sur tout nouvel environnement).
 
 **Effort** : M. **Dépendances** : Phase 0 (superuser) — fermée.
