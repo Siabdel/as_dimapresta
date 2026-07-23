@@ -2,14 +2,21 @@ services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USER}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    # env_file (pas environment: ${DB_NAME}/...) : lu directement depuis .env.docker,
+    # quel que soit --env-file. Avec la substitution ${...} de premier niveau, oublier
+    # --env-file sur la ligne de commande faisait retomber Compose sur le .env du dev
+    # local (peer auth, mot de passe vide) pour CE service précis — alors que web/celery
+    # (déjà en env_file:) continuaient de lire le bon .env.docker : un vrai mésappariement
+    # d'identifiants entre db et web, silencieux. Avec env_file: ici aussi, plus de risque :
+    # oublier --env-file ne change plus rien pour aucun service (voir NGINX_PORT plus bas
+    # pour le seul cas où un défaut reste nécessaire).
+    env_file: .env.docker
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      # $$ (pas $) : résolu par le shell DANS le conteneur au moment du healthcheck, pas
+      # par Compose au parsing du fichier — sinon même piège que ci-dessus.
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -108,6 +108,8 @@ docker compose --env-file .env.docker exec web python manage.py createsuperuser
 
 **Ne jamais confondre `.env` (dev local, peer auth) et `.env.docker` (conteneurs, auth PostgreSQL par mot de passe)** — ce sont deux fichiers distincts, tous les deux gitignorés, chacun avec son `.example` commité comme référence.
 
+Si vous lancez `docker compose` sans `--env-file .env.docker`, vous verrez des lignes `WARN ... The "q"/"u" variable is not set` — sans gravité (Compose charge quand même `.env`, le fichier du dev local, dont le `SECRET_KEY` contient des `$` que son parseur interprète à tort comme des références de variable), mais gardez `--env-file .env.docker` par habitude : c'est ce qui est vérifié et documenté partout ailleurs dans ce dépôt.
+
 **Limitations connues de cette stack** : pas de TLS/HTTPS (à ajouter avant toute exposition publique — reverse proxy externe ou certbot) ; pas de service `beat` (aucune tâche périodique n'existe encore côté Celery) ; le validateur de taille sur les pièces jointes (20 Mo visés au cahier des charges) n'existe que côté nginx (`client_max_body_size`), pas encore côté Django.
 
 ## 8. Limitations connues (pour ne pas être surpris)
