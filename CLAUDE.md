@@ -60,6 +60,8 @@ copro/
   tasks.py         ← generate_incident_report_pdf (Celery, reportlab) — ne persiste pas encore le PDF
   admin.py         ← 7 modèles enregistrés (list_display/list_filter/search_fields de base)
   management/commands/seed_groups.py ← crée les 4 groupes de rôles
+  management/commands/seed_pilot.py ← résidence pilote + comptes Gestionnaire/Syndic/CS
+  management/commands/seed_demo_data.py ← données de démo (voir SCENARIO_DEMO.md), jamais pour la prod
   fixtures/prestataires.json ← les 4 fiches Prestataire réelles (pk fixes 1-4), `loaddata prestataires`
   tests.py         ← 32 tests (validation CS + faille corrigée, modèle Prestataire, création
                        d'incident par un Prestataire, permissions Incident, scoping Residence,
@@ -101,8 +103,19 @@ Avant d'ajouter une règle de permission, vérifier la table de rôles dans `doc
 
 ### Celery
 
+- **`as_dimapresta/celery.py` créé le 2026-07-23** — n'existait pas avant (`__init__.py` était vide), donc `celery -A as_dimapresta worker` plantait à la résolution de l'app : bug latent depuis l'origine, seulement noté « reste à créer » dans le vieux `README.md`, jamais corrigé jusqu'à la mise en place du déploiement Docker (voir plus bas). Pattern standard : `Celery('as_dimapresta')` + `app.config_from_object('django.conf:settings', namespace='CELERY')` + `app.autodiscover_tasks()`, importé depuis `as_dimapresta/__init__.py` (`celery_app = ...`). Les settings `CELERY_BROKER_URL`/`CELERY_RESULT_BACKEND`/etc. existaient déjà dans `settings.py` et n'ont pas changé.
 - Une seule tâche à ce jour : `generate_incident_report_pdf` (`copro/tasks.py`) — génère un PDF avec `reportlab`, ne le persiste pas. Avant d'en ajouter d'autres, décider où le résultat doit vivre (nouveau `PieceJointe` ? e-mail direct ?) plutôt que de renvoyer des octets bruts comme résultat de tâche.
-- `django-celery-beat` est installé mais absent d'`INSTALLED_APPS` — l'activer avant d'écrire une tâche planifiée (relances, rappels d'échéance).
+- `django-celery-beat` est installé mais absent d'`INSTALLED_APPS` — l'activer avant d'écrire une tâche planifiée (relances, rappels d'échéance). Pas de service `beat` dans `docker-compose.yml` pour la même raison (rien à planifier pour l'instant).
+
+### Déploiement Docker — `Dockerfile`, `docker/`, `docker-compose.yml` (2026-07-23)
+
+Stack complète, vérifiée en conditions réelles (`docker compose --env-file .env.docker up --build` → 5 services `healthy`, migrations appliquées, login JWT à travers nginx, dashboard SPA fonctionnel) :
+- **`Dockerfile`** (racine) — image backend (Django/Gunicorn *et* Celery, même image, seule la commande change). `psycopg2-binary` est un wheel autonome, pas besoin de `libpq-dev`/`gcc` ; `postgresql-client` est installé pour `pg_isready` (attente de la base dans l'entrypoint). Utilisateur non-root (`appuser`, **avec** home dir — `--no-create-home` fait planter le control-socket de gunicorn qui écrit dans `$HOME/.gunicorn/`, ne pas le réintroduire).
+- **`docker/django/entrypoint.sh`** — attend Postgres, puis migrate/collectstatic/`seed_groups` **seulement si `RUN_MIGRATIONS=1`** (posé uniquement sur le service `web` dans `docker-compose.yml`) : `web` et `celery` démarrent en parallèle au premier `up`, donc laisser les deux migrer la même base vierge en même temps serait une course.
+- **`docker/nginx/Dockerfile`** — build multi-étage : étage 1 (`node:20-alpine`) construit la SPA avec `WORKDIR /build/copro/frontend`, ce qui fait résolver `vite.config.js`'s `outDir: '../static/copro/dist'` (convention existante, non modifiée) vers `/build/copro/static/copro/dist` — c'est ce chemin qu'il faut copier dans l'étage 2, pas `/build/copro/frontend/dist`. Étage 2 (`nginx:alpine`) sert ce build directement en statique à `/` (avec fallback SPA `try_files ... /index.html`, prépare `vue-router`) — **la SPA n'est jamais servie via `collectstatic`/`STATIC_ROOT`** : les assets Vite référencent des chemins racine (`/assets/...`), pas `/static/copro/dist/assets/...`, donc namespacer par `collectstatic` casserait les références. `/static/` (admin, DRF) et `/media/` sont servis par nginx depuis des volumes docker nommés partagés avec le conteneur `web`.
+- **`.env.docker.example`** (→ copier en `.env.docker`, gitignoré) — config docker-compose, **distincte de `.env.example`** (dev local, peer auth via socket Unix) : ici `DB_PASSWORD` est obligatoire (auth TCP), `DEBUG=False` par défaut. `DB_HOST`/`CELERY_BROKER_URL`/`CELERY_RESULT_BACKEND` ne sont volontairement **pas** dans ce fichier : ils sont fixés en dur dans `docker-compose.yml` (topologie du réseau docker, jamais un secret) pour ne jamais pouvoir être écrasés par une valeur locale erronée. Lancer avec `docker compose --env-file .env.docker up --build` (le flag `--env-file` est obligatoire : docker compose ne charge un fichier `.env.docker` automatiquement que s'il s'appelle `.env`, ce qui collisionnerait avec le `.env` du dev local).
+- Port hôte nginx configurable (`NGINX_PORT`, défaut `8090` — `8080` collisionne souvent sur une machine partagée).
+- Pas de TLS/HTTPS dans cette stack — reverse proxy/certbot à ajouter avant tout déploiement exposé publiquement.
 
 ### Frontend Vue — `copro/frontend/`
 
@@ -127,7 +140,7 @@ Skills transverses (génériques, utilisables tels quels ici) :
 - Revue de code avant merge → `/review`
 - Spec/backlog → `/spec`
 - Sauvegarder/reprendre le contexte de travail → `/context-save` / `/context-restore`
-- Ship/déploiement → `/ship` ou `/land-and-deploy` (aucun Docker/CI n'existe encore ici — à mettre en place avant d'utiliser ce skill pour de vrai)
+- Ship/déploiement → `/ship` ou `/land-and-deploy` (Docker existe depuis le 2026-07-23, voir `docker-compose.yml` — aucune CI n'existe encore ici, à mettre en place avant d'utiliser ce skill pour de vrai)
 
 ## Commandes courantes
 
@@ -142,6 +155,12 @@ python manage.py runserver
 python manage.py test copro           # ✅ 32/32
 python manage.py loaddata prestataires # charge les 4 fiches Prestataire réelles (idempotent, pk fixes)
 python manage.py seed_groups          # crée les 4 groupes de rôles (idempotent)
+python manage.py seed_pilot           # résidence pilote + comptes Gestionnaire/Syndic/CS (idempotent)
+python manage.py seed_demo_data       # données + mots de passe de démo (idempotent, jamais en prod) — voir SCENARIO_DEMO.md
+
+# Docker (voir CLAUDE.md §Déploiement Docker et MANUEL_UTILISATION.md pour le détail)
+cp .env.docker.example .env.docker && "adapter SECRET_KEY/DB_PASSWORD"
+docker compose --env-file .env.docker up --build
 ```
 
 ## Ce qui ne fonctionne pas / dette connue

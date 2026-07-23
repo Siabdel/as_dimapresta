@@ -12,10 +12,11 @@ db.sqlite3-journal
 /media/
 /staticfiles/
 
-# Environnement — .env contient des secrets réels, .env.example est le seul commité
+# Environnement — .env/.env.docker contiennent des secrets réels, seuls les .example sont commités
 .env
 .env.*
 !.env.example
+!.env.docker.example
 
 # Virtualenv (le venv de ce projet vit hors du dépôt, mais on se protège si un jour
 # quelqu'un en crée un ici par erreur)

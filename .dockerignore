@@ -1,0 +1,29 @@
+.git
+.gitignore
+.dockerignore
+
+# Secrets — ne doivent jamais finir dans une couche d'image
+.env
+.env.*
+!.env.example
+!.env.docker.example
+
+# Générés localement, reconstruits dans l'image
+__pycache__/
+*.py[cod]
+media/
+staticfiles/
+copro/frontend/node_modules/
+copro/frontend/dist/
+copro/static/copro/dist/
+
+# Outillage agent / éditeurs — sans utilité dans l'image
+.claude/
+.gstack/
+.vscode/
+.idea/
+.DS_Store
+
+# Doc — pas nécessaire à l'exécution, alourdit juste le contexte de build
+docs/
+*.md
