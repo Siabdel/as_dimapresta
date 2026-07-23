@@ -23,6 +23,8 @@ const store = useIncidentStore()
 const ouvertCount = computed(() => store.incidents.filter((i) => i.statut === 'ouvert').length)
 
 onMounted(() => {
-  store.fetchIncidents()
+  // Erreur déjà capturée dans store.error — .catch() ici évite juste une
+  // unhandled promise rejection dans la console.
+  store.fetchIncidents().catch(() => {})
 })
 </script>

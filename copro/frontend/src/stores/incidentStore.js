@@ -1,21 +1,29 @@
 
 import { defineStore } from 'pinia'
-import axios from 'axios'
+import http from '../api/http'
 
 export const useIncidentStore = defineStore('incident', {
   state: () => ({
     incidents: [],
     loading: false,
+    error: null,
   }),
   actions: {
     async fetchIncidents() {
       this.loading = true
-      const res = await axios.get('/api/incidents/')
-      this.incidents = res.data
-      this.loading = false
+      this.error = null
+      try {
+        const res = await http.get('/api/incidents/')
+        this.incidents = res.data
+      } catch (err) {
+        this.error = "Impossible de charger les incidents."
+        throw err
+      } finally {
+        this.loading = false
+      }
     },
     async createIncident(data) {
-      const res = await axios.post('/api/incidents/', data)
+      const res = await http.post('/api/incidents/', data)
       this.incidents.push(res.data)
       return res.data
     },

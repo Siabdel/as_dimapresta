@@ -36,3 +36,4 @@ dist/
 # Claude Code — settings.local.json est local au poste, pas au dépôt ;
 # .claude/skills/ (les skills du projet) reste committé.
 .claude/settings.local.json
+.gstack/

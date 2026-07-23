@@ -112,10 +112,10 @@ cd copro/frontend
 npm run dev     # http://localhost:5173, proxy /api → http://localhost:8000
 npm run build   # → copro/static/copro/dist/ (convention app Django standard)
 ```
-- Un seul écran existe (`src/components/Dashboard.vue`). Nouvelle vue → nouveau composant dans `src/components/`, et ajouter `vue-router` dès qu'il y en a deux (pas encore fait).
-- Store Pinia par domaine métier (`src/stores/incidentStore.js` existant) — un store par ressource API, pas un store fourre-tout.
-- Appels API en chemin relatif (`axios.get('/api/incidents/')`) : ça marche en dev via le proxy Vite et en prod parce que la SPA est servie par Django sur le même host — ne jamais coder une URL absolue (`http://localhost:8000/...`) en dur.
-- **Aucune gestion de token JWT côté axios pour l'instant** — à ajouter (intercepteur + refresh) une fois les routes JWT créées côté backend (voir `TODO.md` §5). Tant que ce n'est pas fait, tout appel à un endpoint protégé échouera en 401 depuis le frontend.
+- Toujours un seul écran de données (`src/components/Dashboard.vue`), désormais derrière un écran de connexion (`Login.vue`). Nouvelle vue → nouveau composant dans `src/components/`, et ajouter `vue-router` dès qu'il y en a deux côté données (pas encore fait — décision volontairement reportée le 2026-07-23).
+- Store Pinia par domaine métier (`src/stores/incidentStore.js`, `src/stores/authStore.js`) — un store par ressource/domaine, pas un store fourre-tout.
+- Appels API en chemin relatif (`http.get('/api/incidents/')`) : ça marche en dev via le proxy Vite et en prod parce que la SPA est servie par Django sur le même host — ne jamais coder une URL absolue (`http://localhost:8000/...`) en dur.
+- **Gestion de token JWT côté axios — ajoutée le 2026-07-23** (`src/api/http.js` + `src/stores/authStore.js`) : `http.js` exporte une instance axios dédiée (pas l'import global `axios`) avec un intercepteur de requête qui pose `Authorization: Bearer <access>`, et un intercepteur de réponse qui, sur 401, tente un refresh (`POST /api/token/refresh/`) puis rejoue la requête une seule fois (`config._retry`) — si le refresh échoue aussi, `authStore.logout()` vide les tokens et l'UI retombe sur `Login.vue`. `authStore.login()`/`refreshAccessToken()` utilisent `axios` **brut** (pas `http.js`) : faire autrement boucle l'intercepteur sur lui-même dès que le refresh échoue. Tokens persistés en `localStorage` (`access_token`/`refresh_token`). **Tout nouveau store qui appelle l'API doit importer `http` depuis `src/api/http.js`, jamais `axios` directement** — sinon la requête part sans JWT et échoue en 401 (c'était le bug avant ce correctif, voir `incidentStore.js` pour le pattern à suivre).
 - Classes Bootstrap (`container`, `row`, `card`…) directement dans les templates, CSS importé une fois dans `main.js` (`bootstrap/dist/css/bootstrap.min.css`) — pas de framework CSS supplémentaire.
 
 ## Skill routing
