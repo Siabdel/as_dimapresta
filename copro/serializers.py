@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 from .models import Projet, Incident, Action, Releve, PieceJointe, Residence
 
@@ -42,6 +43,19 @@ class ActionSerializer(serializers.ModelSerializer):
         # d'autres champs en même temps que la validation (faille corrigée le 2026-07-22,
         # voir RAPPORT_ANALYSE_CRITIQUE_V2.md #1).
         read_only_fields = ['created_at', 'date_validation', 'validation_CS']
+
+    def validate(self, attrs):
+        # DRF n'appelle jamais Model.clean() tout seul (P1-1) : on le fait explicitement
+        # ici pour que la règle XOR incident/projet (Action.clean()) soit vraiment
+        # appliquée, y compris sur un PATCH partiel où l'un des deux champs vient de
+        # l'instance existante plutôt que du body.
+        incident = attrs.get('incident', getattr(self.instance, 'incident', None))
+        projet = attrs.get('projet', getattr(self.instance, 'projet', None))
+        try:
+            Action(incident=incident, projet=projet).clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'non_field_errors': exc.messages})
+        return attrs
 
 
 class ActionValidationSerializer(serializers.ModelSerializer):

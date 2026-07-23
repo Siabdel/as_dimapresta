@@ -356,3 +356,106 @@ class ResidenceScopingTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         titres = [item['titre'] for item in response.data]
         self.assertEqual(titres, ['Incident A'])
+
+
+class ActionCleanValidationTests(APITestCase):
+    """Régression P1-1 : la règle XOR incident/projet vivait dans Action.clean(), mais
+    ValidationError n'était même pas importé dans models.py et DRF n'appelle jamais
+    Model.clean() tout seul — la règle n'était donc jamais appliquée en pratique.
+    ActionSerializer.validate() doit désormais la faire respecter via l'API."""
+
+    def setUp(self):
+        for name in ['CS', 'Gestionnaire', 'Syndic', 'Prestataire']:
+            Group.objects.get_or_create(name=name)
+
+        self.gestionnaire_user = User.objects.create_user(username='gestionnaire', password='x')
+        self.gestionnaire_user.groups.add(Group.objects.get(name='Gestionnaire'))
+
+        self.residence = Residence.objects.create(nom='Résidence Test')
+        self.residence.utilisateurs.add(self.gestionnaire_user)
+
+        self.prestataire = Prestataire.objects.create(nom='DMR')
+        self.projet = Projet.objects.create(
+            type='annuel', residence=self.residence, prestataire=self.prestataire,
+            description='Contrat DMR 2026', date_debut=date.today(),
+        )
+        self.incident = Incident.objects.create(
+            titre='Tondeuse en panne', description='...', residence=self.residence,
+            projet=self.projet, createur=self.gestionnaire_user,
+        )
+
+    def _create_action(self, **overrides):
+        self.client.force_authenticate(user=self.gestionnaire_user)
+        data = {
+            'responsable': self.gestionnaire_user.id,
+            'description': 'Vérifier l\'arrosage',
+            'echeance': str(date.today()),
+        }
+        data.update(overrides)
+        return self.client.post(reverse('action-list'), data, format='json')
+
+    def test_action_sans_incident_ni_projet_est_rejetee(self):
+        response = self._create_action()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_action_avec_incident_et_projet_est_rejetee(self):
+        response = self._create_action(incident=self.incident.id, projet=self.projet.id)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_action_avec_seulement_projet_est_acceptee(self):
+        response = self._create_action(projet=self.projet.id)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_action_avec_seulement_incident_est_acceptee(self):
+        response = self._create_action(incident=self.incident.id)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+
+class ProjetFilterTests(APITestCase):
+    """Régression P1-8 : `filterset_fields` sur ProjetViewSet était silencieusement
+    ignoré tant que django-filter n'était pas installé/déclaré — `?type=annuel` ne
+    filtrait rien et renvoyait tous les projets visibles."""
+
+    def setUp(self):
+        for name in ['CS', 'Gestionnaire', 'Syndic', 'Prestataire']:
+            Group.objects.get_or_create(name=name)
+
+        self.gestionnaire_user = User.objects.create_user(username='gestionnaire', password='x')
+        self.gestionnaire_user.groups.add(Group.objects.get(name='Gestionnaire'))
+
+        self.residence = Residence.objects.create(nom='Résidence Test')
+        self.residence.utilisateurs.add(self.gestionnaire_user)
+
+        self.prestataire = Prestataire.objects.create(nom='DMR')
+        self.projet_annuel = Projet.objects.create(
+            type='annuel', residence=self.residence, prestataire=self.prestataire,
+            description='Contrat annuel', date_debut=date.today(),
+        )
+        self.projet_ponctuel = Projet.objects.create(
+            type='ponctuel', residence=self.residence, prestataire=self.prestataire,
+            description='Intervention ponctuelle', date_debut=date.today(),
+        )
+
+    def test_filtre_par_type_ne_renvoie_que_le_type_demande(self):
+        self.client.force_authenticate(user=self.gestionnaire_user)
+        response = self.client.get(reverse('projet-list'), {'type': 'annuel'})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [item['id'] for item in response.data]
+        self.assertEqual(ids, [self.projet_annuel.id])
+
+
+class PrestataireFixtureTests(APITestCase):
+    """La fixture copro/fixtures/prestataires.json crée les 4 fiches réelles
+    attendues par le cahier des charges (DMR/jardinage, DAMN/sécurité, MPRO/propreté,
+    MBleu/piscines) — voir TODO.md §4."""
+
+    fixtures = ['prestataires']
+
+    def test_les_quatre_prestataires_reels_existent(self):
+        noms_specialites = set(Prestataire.objects.values_list('nom', 'specialite'))
+        self.assertEqual(noms_specialites, {
+            ('DMR', 'Jardinage & espaces verts'),
+            ('DAMN', 'Sécurité'),
+            ('MPRO', 'Propreté'),
+            ('MBleu', 'Piscines'),
+        })

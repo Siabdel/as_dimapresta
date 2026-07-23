@@ -1,0 +1,50 @@
+[
+    {
+        "model": "copro.prestataire",
+        "pk": 1,
+        "fields": {
+            "nom": "DMR",
+            "specialite": "Jardinage & espaces verts",
+            "contact_email": "",
+            "contact_telephone": "",
+            "utilisateur": null,
+            "created_at": "2026-07-23T00:00:00Z"
+        }
+    },
+    {
+        "model": "copro.prestataire",
+        "pk": 2,
+        "fields": {
+            "nom": "DAMN",
+            "specialite": "Sécurité",
+            "contact_email": "",
+            "contact_telephone": "",
+            "utilisateur": null,
+            "created_at": "2026-07-23T00:00:00Z"
+        }
+    },
+    {
+        "model": "copro.prestataire",
+        "pk": 3,
+        "fields": {
+            "nom": "MPRO",
+            "specialite": "Propreté",
+            "contact_email": "",
+            "contact_telephone": "",
+            "utilisateur": null,
+            "created_at": "2026-07-23T00:00:00Z"
+        }
+    },
+    {
+        "model": "copro.prestataire",
+        "pk": 4,
+        "fields": {
+            "nom": "MBleu",
+            "specialite": "Piscines",
+            "contact_email": "",
+            "contact_telephone": "",
+            "utilisateur": null,
+            "created_at": "2026-07-23T00:00:00Z"
+        }
+    }
+]

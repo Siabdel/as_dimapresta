@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     # tiers
     'rest_framework',
+    'django_filters',
     'corsheaders',
     'rest_framework_simplejwt',
     # local
@@ -102,6 +103,12 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
+    ),
+    # P1-8 : sans ça, `filterset_fields`/`search_fields` déclarés sur les ViewSets
+    # (ex. ProjetViewSet) sont silencieusement ignorés par DRF.
+    'DEFAULT_FILTER_BACKENDS': (
+        'django_filters.rest_framework.DjangoFilterBackend',
+        'rest_framework.filters.SearchFilter',
     ),
 }
 

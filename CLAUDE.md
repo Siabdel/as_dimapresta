@@ -30,9 +30,11 @@ Gestion de projets et suivi d'incidents pour une ou plusieurs résidences en cop
 
 **Nettoyage du mort + environnement — fait le 2026-07-22** : `copro/api_views.py` (corrompu, jamais importé) supprimé. `IsPrestatairePropre` (`permissions.py`) **supprimée** plutôt que branchée — voir « Fichier/classe supprimés » ci-dessous pour le raisonnement, qui a fait remonter un vrai trou de permission encore ouvert. Environnement : `django-environ` installé, tous les secrets/paramètres (`SECRET_KEY`, `DEBUG`, `DB_*`, `CORS_*`, `CELERY_*`, `TIME_ZONE`) déplacés dans `.env` (gitignoré) avec `.env.example` comme référence ; `requirements.txt` généré ; `.gitignore` propre ; `STATIC_URL`/`STATIC_ROOT`/`MEDIA_URL`/`MEDIA_ROOT` ajoutés (media servi en dev via `static()` dans `urls.py`) ; `LANGUAGE_CODE = 'fr-fr'`, `TIME_ZONE = 'Europe/Paris'` (surchargeable via `.env`).
 
+**P1-1/P1-8 corrigés + 4 fiches `Prestataire` réelles créées le 2026-07-23** : `ValidationError` importé dans `models.py` (`django.core.exceptions`), `ActionSerializer.validate()` appelle désormais explicitement `Action(incident=..., projet=...).clean()` (règle XOR incident/projet réellement appliquée via l'API, y compris en PATCH partiel) — DRF n'appelant jamais `Model.clean()` de lui-même. `django-filter` installé + `django_filters` dans `INSTALLED_APPS` + `DEFAULT_FILTER_BACKENDS` (`DjangoFilterBackend` + `SearchFilter`) dans `REST_FRAMEWORK` : `filterset_fields`/`search_fields`, déclarés sur `ProjetViewSet` mais silencieusement ignorés jusque-là, fonctionnent enfin. Fixture `copro/fixtures/prestataires.json` (`pk` fixes 1-4, `loaddata` donc idempotent) : DMR/jardinage, DAMN/sécurité, MPRO/propreté, MBleu/piscines — `contact_email`/`contact_telephone` laissés vides (pas de vraies coordonnées connues), aucun compte `utilisateur` lié pour l'instant. Chargée avec `python manage.py loaddata prestataires`. `copro/tests.py` : 32 tests, tous verts.
+
 **Ce qui reste à faire, dans l'ordre (voir [`TODO.md`](TODO.md) et [`ROADMAP_V2.md`](ROADMAP_V2.md) pour la checklist complète) :**
-1. Peupler les vraies données : au moins une fiche `Residence` avec les comptes Gestionnaire/Syndic/CS rattachés (`Residence.utilisateurs`), et les 4 fiches `Prestataire` — tant que ce n'est pas fait, tous les rôles internes voient un queryset vide partout.
-2. `ValidationError` non importé dans `models.py` + `Action.clean()` jamais appelé par le serializer (P1-1, toujours ouvert).
+1. Créer la/les résidence(s) **réelle(s)** (nom/adresse effectifs) — seule la résidence pilote (`seed_pilot`) existe à ce jour.
+2. Lier des comptes de connexion aux 4 fiches `Prestataire` (`Prestataire.utilisateur`) une fois ces comptes décidés.
 3. Frontend : aucune gestion de token JWT côté axios malgré les routes désormais disponibles côté backend — à ajouter avant tout écran protégé supplémentaire.
 
 *(Tranché le 2026-07-22 : le Syndic garde le droit de saisir des relevés au même titre que le Gestionnaire local — `ReleveViewSet` inchangé.)*
@@ -58,8 +60,10 @@ copro/
   tasks.py         ← generate_incident_report_pdf (Celery, reportlab) — ne persiste pas encore le PDF
   admin.py         ← 7 modèles enregistrés (list_display/list_filter/search_fields de base)
   management/commands/seed_groups.py ← crée les 4 groupes de rôles
-  tests.py         ← 26 tests (validation CS + faille corrigée, modèle Prestataire, création
-                       d'incident par un Prestataire, permissions Incident, scoping Residence)
+  fixtures/prestataires.json ← les 4 fiches Prestataire réelles (pk fixes 1-4), `loaddata prestataires`
+  tests.py         ← 32 tests (validation CS + faille corrigée, modèle Prestataire, création
+                       d'incident par un Prestataire, permissions Incident, scoping Residence,
+                       validation Action.clean() via l'API, filterset_fields, fixture Prestataire)
   frontend/        ← projet Vite réel (Vue 3 + Pinia + axios + Bootstrap 5), scaffoldé
                        le 2026-07-22 — voir rapport §3.5 et section Frontend ci-dessous
 ```
@@ -71,7 +75,7 @@ Une seule app métier existe (`copro`) — pas d'architecture multi-vertical à 
 ### Modèles
 
 - **Statuts** : `CharField(choices=...)` avec des tuples `(valeur, label)` en français — le pattern déjà utilisé dans `models.py` (`Incident.STATUT_CHOICES`, `Action.STATUT_CHOICES`, etc.). Pas de `TextChoices`/enum externe introduit pour l'instant — rester cohérent avec l'existant tant qu'aucun besoin de state machine n'apparaît.
-- **Règle d'exclusivité `Action.incident` XOR `Action.projet`** : la validation vit dans `Action.clean()`, mais `ValidationError` doit être importé (`from django.core.exceptions import ValidationError`) et **`ActionSerializer` doit appeler `full_clean()`/valider cette règle explicitement** — DRF n'appelle jamais `Model.clean()` automatiquement.
+- **Règle d'exclusivité `Action.incident` XOR `Action.projet`** : la validation vit dans `Action.clean()` (`ValidationError` importé depuis `django.core.exceptions`). **`ActionSerializer.validate()` appelle `Action(incident=..., projet=...).clean()` explicitement** (corrigé le 2026-07-23, P1-1) — DRF n'appelle jamais `Model.clean()` automatiquement, donc tout nouveau `clean()` ajouté sur un modèle doit suivre le même pattern (instancier, appeler `.clean()`, reconvertir `django.core.exceptions.ValidationError` en `rest_framework.serializers.ValidationError`) plutôt que de compter sur DRF pour le faire.
 - **Pièces jointes** : toujours via le pattern `GenericForeignKey` déjà en place (`PieceJointe.content_type`/`object_id`), jamais une FK dédiée par modèle — c'est le mécanisme qui permet d'attacher un fichier à un Projet, un Incident ou une Action sans dupliquer le champ.
 - **`Prestataire`** : modèle dédié depuis le 2026-07-22 (`nom`, `specialite`, `contact_email`, `contact_telephone`, `utilisateur` en `OneToOneField(User, related_name='prestataire')`). `Projet.prestataire` pointe vers `Prestataire`, pas vers `User`. Pour retrouver la fiche société d'un utilisateur connecté : `request.user.prestataire` (ou `getattr(request.user, 'prestataire', None)` pour éviter l'exception si le compte n'est lié à aucune fiche). Un compte = une seule fiche prestataire pour l'instant (`OneToOneField`) — passer en `ManyToMany` seulement si plusieurs employés d'une même société doivent se connecter séparément (voir `TODO.md` §4).
 - **`Residence`** : modèle ajouté le 2026-07-22 (question ouverte « multi-résidence ? » du cahier des charges, tranchée par le commanditaire ce jour-là : oui, dès maintenant). `Projet.residence` et `Incident.residence` sont des FK **requises** (`on_delete=PROTECT`) — y compris `Incident.residence` pour un incident indépendant (sans projet). `Residence.utilisateurs` (`ManyToManyField(User, related_name='residences')`) rattache les rôles internes (Gestionnaire/Syndic/CS) aux résidences qu'ils gèrent ; un Prestataire n'a pas besoin de ce rattachement, il est déjà scopé via la propriété de ses `Projet`. Quand un `Incident` a un `projet`, `IncidentSerializer.validate()` **force** `residence = projet.residence` (ignore toute valeur envoyée par le client) — ne jamais faire confiance à une `residence` fournie par le client si un `projet` est présent.
@@ -135,23 +139,27 @@ python manage.py check               # ✅ 0 erreur depuis le 2026-07-22
 python manage.py makemigrations copro
 python manage.py migrate             # ✅ déjà appliqué (base copropriete) — sans effet si rejoué
 python manage.py runserver
-python manage.py test copro           # ✅ 26/26
+python manage.py test copro           # ✅ 32/32
+python manage.py loaddata prestataires # charge les 4 fiches Prestataire réelles (idempotent, pk fixes)
 python manage.py seed_groups          # crée les 4 groupes de rôles (idempotent)
 ```
 
 ## Ce qui ne fonctionne pas / dette connue
 
-Voir `RAPPORT_ETAT_DES_LIEUX.md` (état avant Phase 0), `RAPPORT_ANALYSE_CRITIQUE_V2.md` (analyse à jour avec statut de correction) et `TODO.md`/`ROADMAP_V2.md` pour la liste complète et sévérité. En résumé (après Phase 0 de la roadmap V2, le 2026-07-22) : aucune donnée réelle créée (résidences/prestataires/rattachements à faire via l'admin), `ValidationError` toujours non importé dans `models.py` (P1-1), le Syndic peut saisir des relevés sans que ce soit tranché avec le commanditaire, frontend limité à un seul écran sans routeur ni gestion de token JWT côté axios, couverture de test backend toujours incomplète (rien sur `Releve`/`PieceJointe`/l'upload générique), aucune traçabilité/audit trail malgré l'exigence explicite du cahier des charges, zéro commit git.
+Voir `RAPPORT_ETAT_DES_LIEUX.md` (état avant Phase 0), `RAPPORT_ANALYSE_CRITIQUE_V2.md` (analyse à jour avec statut de correction) et `TODO.md`/`ROADMAP_V2.md` pour la liste complète et sévérité. En résumé (après P1-1/P1-8 + fiches Prestataire, le 2026-07-23) : résidence(s) réelle(s) et rattachement des comptes prestataires (`Prestataire.utilisateur`) encore à faire, le Syndic peut saisir des relevés sans que ce soit tranché avec le commanditaire, frontend limité à un seul écran sans routeur ni gestion de token JWT côté axios, couverture de test backend toujours incomplète (rien sur `Releve`/`PieceJointe`/l'upload générique), aucune traçabilité/audit trail malgré l'exigence explicite du cahier des charges.
 
 ## Tests — état actuel
 
 ```
-copro : 26/26 ✅
+copro : 32/32 ✅
   ActionValidationCSPermissionTests        — validation d'une Action (CS/Gestionnaire/Syndic) + faille CS corrigée
   PrestataireModelTests                    — modèle Prestataire distinct du compte User
   IncidentCreationByPrestataireTests       — création d'incident scopée au propre projet/résidence
   IncidentWritePermissionTests             — PATCH/DELETE incident réservé à Gestionnaire/Syndic
   ResidenceScopingTests                    — Projet/Incident scopés par résidence, pas seulement par rôle
+  ActionCleanValidationTests               — règle XOR incident/projet (Action.clean()) réellement appliquée (P1-1)
+  ProjetFilterTests                        — filterset_fields fonctionne enfin (P1-8, django-filter)
+  PrestataireFixtureTests                  — les 4 fiches Prestataire réelles chargées par la fixture
 ```
 
 Rien sur `Releve`/`PieceJointe`/l'upload générique, ni sur `ProjetViewSet` au-delà du scoping résidence. Tout nouveau code métier doit arriver avec ses tests dans `copro/tests.py` (ou un package `copro/tests/` si le volume le justifie) — au minimum : statut HTTP par rôle, scoping du queryset (rôle + résidence), transitions/validations invalides rejetées.
