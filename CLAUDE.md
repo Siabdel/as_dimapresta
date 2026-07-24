@@ -30,12 +30,12 @@ Gestion de projets et suivi d'incidents pour une ou plusieurs résidences en cop
 
 **Nettoyage du mort + environnement — fait le 2026-07-22** : `copro/api_views.py` (corrompu, jamais importé) supprimé. `IsPrestatairePropre` (`permissions.py`) **supprimée** plutôt que branchée — voir « Fichier/classe supprimés » ci-dessous pour le raisonnement, qui a fait remonter un vrai trou de permission encore ouvert. Environnement : `django-environ` installé, tous les secrets/paramètres (`SECRET_KEY`, `DEBUG`, `DB_*`, `CORS_*`, `CELERY_*`, `TIME_ZONE`) déplacés dans `.env` (gitignoré) avec `.env.example` comme référence ; `requirements.txt` généré ; `.gitignore` propre ; `STATIC_URL`/`STATIC_ROOT`/`MEDIA_URL`/`MEDIA_ROOT` ajoutés (media servi en dev via `static()` dans `urls.py`) ; `LANGUAGE_CODE = 'fr-fr'`, `TIME_ZONE = 'Europe/Paris'` (surchargeable via `.env`).
 
-**P1-1/P1-8 corrigés + 4 fiches `Prestataire` réelles créées le 2026-07-23** : `ValidationError` importé dans `models.py` (`django.core.exceptions`), `ActionSerializer.validate()` appelle désormais explicitement `Action(incident=..., projet=...).clean()` (règle XOR incident/projet réellement appliquée via l'API, y compris en PATCH partiel) — DRF n'appelant jamais `Model.clean()` de lui-même. `django-filter` installé + `django_filters` dans `INSTALLED_APPS` + `DEFAULT_FILTER_BACKENDS` (`DjangoFilterBackend` + `SearchFilter`) dans `REST_FRAMEWORK` : `filterset_fields`/`search_fields`, déclarés sur `ProjetViewSet` mais silencieusement ignorés jusque-là, fonctionnent enfin. Fixture `copro/fixtures/prestataires.json` (`pk` fixes 1-4, `loaddata` donc idempotent) : DMR/jardinage, DAMN/sécurité, MPRO/propreté, MBleu/piscines — `contact_email`/`contact_telephone` laissés vides (pas de vraies coordonnées connues), aucun compte `utilisateur` lié pour l'instant. Chargée avec `python manage.py loaddata prestataires`. `copro/tests.py` : 32 tests, tous verts.
+**P1-1/P1-8 corrigés + 4 fiches `Prestataire` réelles créées le 2026-07-23** : `ValidationError` importé dans `models.py` (`django.core.exceptions`), `ActionSerializer.validate()` appelle désormais explicitement `Action(incident=..., projet=...).clean()` (règle XOR incident/projet réellement appliquée via l'API, y compris en PATCH partiel) — DRF n'appelant jamais `Model.clean()` de lui-même. `django-filter` installé + `django_filters` dans `INSTALLED_APPS` + `DEFAULT_FILTER_BACKENDS` (`DjangoFilterBackend` + `SearchFilter`) dans `REST_FRAMEWORK` : `filterset_fields`/`search_fields`, déclarés sur `ProjetViewSet` mais silencieusement ignorés jusque-là, fonctionnent enfin. Fixture `copro/fixtures/prestataires.json` (`pk` fixes 1-4, `loaddata` donc idempotent) : DMR/jardinage, DAMN/sécurité, MPRO/propreté, MBleu/piscines — `contact_email`/`contact_telephone` laissés vides (pas de vraies coordonnées connues), aucun compte `utilisateur` lié pour l'instant. Chargée avec `python manage.py loaddata prestataires`. `copro/tests.py` : 35 tests, tous verts.
 
 **Ce qui reste à faire, dans l'ordre (voir [`TODO.md`](TODO.md) et [`ROADMAP_V2.md`](ROADMAP_V2.md) pour la checklist complète) :**
 1. Créer la/les résidence(s) **réelle(s)** (nom/adresse effectifs) — seule la résidence pilote (`seed_pilot`) existe à ce jour.
 2. Lier des comptes de connexion aux 4 fiches `Prestataire` (`Prestataire.utilisateur`) une fois ces comptes décidés.
-3. Frontend : aucune gestion de token JWT côté axios malgré les routes désormais disponibles côté backend — à ajouter avant tout écran protégé supplémentaire.
+3. Frontend : JWT, navbar, `vue-router` et listes Incidents/Projets/Actions faits (2026-07-23, voir plus bas) — restent Relevés/Pièces jointes, un vrai formulaire de sélection de prestataire (pas d'endpoint `/api/prestataires/`), et une suite de tests JS (aucune à ce jour).
 
 *(Tranché le 2026-07-22 : le Syndic garde le droit de saisir des relevés au même titre que le Gestionnaire local — `ReleveViewSet` inchangé.)*
 
@@ -127,8 +127,11 @@ cd copro/frontend
 npm run dev     # http://localhost:5173, proxy /api → http://localhost:8000
 npm run build   # → copro/static/copro/dist/ (convention app Django standard)
 ```
-- Toujours un seul écran de données (`src/components/Dashboard.vue`), désormais derrière un écran de connexion (`Login.vue`). Nouvelle vue → nouveau composant dans `src/components/`, et ajouter `vue-router` dès qu'il y en a deux côté données (pas encore fait — décision volontairement reportée le 2026-07-23).
-- Store Pinia par domaine métier (`src/stores/incidentStore.js`, `src/stores/authStore.js`) — un store par ressource/domaine, pas un store fourre-tout.
+- **`vue-router` ajouté le 2026-07-23** (`src/router/index.js`) : routes `/` (`Dashboard.vue`), `/incidents`, `/projets`, `/actions`. Pas de garde d'authentification dans le routeur lui-même — `App.vue` gate déjà tout (affiche `Login.vue` tant que `authStore.isAuthenticated` est faux, sinon `Navbar.vue` + `<router-view>`), doublonner cette logique dans un `beforeEach` n'apporterait rien.
+- **`Navbar.vue`** — liens conditionnels par rôle via un nouveau store `meStore.js` (`GET /api/me/`, voir plus bas) : `canSeeProjets` masque le lien Projets pour CS/Prestataire (`ProjetViewSet` est `IsGestionnaireOrSyndic` exclusif, y compris en lecture).
+- **`IncidentsList.vue`/`ProjetsList.vue`/`ActionsList.vue`** — chacun : table + formulaire de création basique. Pattern à suivre pour tout nouvel écran de liste : `onMounted()` appelle `store.fetchX().catch(() => {})` (l'erreur est déjà dans `store.error`, le `.catch` évite juste une unhandled rejection dans la console — voir `Dashboard.vue`). `ActionsList.vue` a en plus le bouton « Valider » (visible seulement si `meStore.canValiderAction`), qui appelle `actionStore.validerAction()` → `PATCH /api/actions/{id}/valider/`, jamais le endpoint générique. **Simplifications assumées** (documentées dans `TODO.md`, pas des bugs) : pas de sélecteur de prestataire sur le formulaire Projet (pas d'endpoint `/api/prestataires/`), une Action se crée toujours assignée à soi-même (pas de sélecteur de responsable, pas d'endpoint de liste d'utilisateurs), le formulaire d'incident pour un rôle interne ne crée que des incidents indépendants (pas de sélection de projet depuis cet écran).
+- **`GET /api/me/` (`MeView`, `copro/views.py`, ajouté le 2026-07-23)** — seul moyen pour un Prestataire de découvrir l'id de son propre projet côté frontend : il ne peut pas lister `/api/projets/` (`IsGestionnaireOrSyndic` exclusif), donc sans cet endpoint, `IncidentsList.vue` n'aurait aucun moyen de peupler un sélecteur de projet pour lui. `MeView` n'expose que les projets du **prestataire du compte connecté lui-même** (`request.user.prestataire.projets`) — ça ne contourne aucune permission existante sur `ProjetViewSet`, ne pas confondre les deux si un besoin de liste générale de projets apparaît un jour pour Prestataire/CS (ce serait un changement de permission à part entière, à trancher explicitement).
+- Store Pinia par domaine métier (`src/stores/incidentStore.js`, `src/stores/authStore.js`, `src/stores/meStore.js`, `src/stores/projetStore.js`, `src/stores/actionStore.js`) — un store par ressource/domaine, pas un store fourre-tout.
 - Appels API en chemin relatif (`http.get('/api/incidents/')`) : ça marche en dev via le proxy Vite et en prod parce que la SPA est servie par Django sur le même host — ne jamais coder une URL absolue (`http://localhost:8000/...`) en dur.
 - **Gestion de token JWT côté axios — ajoutée le 2026-07-23** (`src/api/http.js` + `src/stores/authStore.js`) : `http.js` exporte une instance axios dédiée (pas l'import global `axios`) avec un intercepteur de requête qui pose `Authorization: Bearer <access>`, et un intercepteur de réponse qui, sur 401, tente un refresh (`POST /api/token/refresh/`) puis rejoue la requête une seule fois (`config._retry`) — si le refresh échoue aussi, `authStore.logout()` vide les tokens et l'UI retombe sur `Login.vue`. `authStore.login()`/`refreshAccessToken()` utilisent `axios` **brut** (pas `http.js`) : faire autrement boucle l'intercepteur sur lui-même dès que le refresh échoue. Tokens persistés en `localStorage` (`access_token`/`refresh_token`). **Tout nouveau store qui appelle l'API doit importer `http` depuis `src/api/http.js`, jamais `axios` directement** — sinon la requête part sans JWT et échoue en 401 (c'était le bug avant ce correctif, voir `incidentStore.js` pour le pattern à suivre).
 - Classes Bootstrap (`container`, `row`, `card`…) directement dans les templates, CSS importé une fois dans `main.js` (`bootstrap/dist/css/bootstrap.min.css`) — pas de framework CSS supplémentaire.
@@ -154,7 +157,7 @@ python manage.py check               # ✅ 0 erreur depuis le 2026-07-22
 python manage.py makemigrations copro
 python manage.py migrate             # ✅ déjà appliqué (base copropriete) — sans effet si rejoué
 python manage.py runserver
-python manage.py test copro           # ✅ 32/32
+python manage.py test copro           # ✅ 35/35
 python manage.py loaddata prestataires # charge les 4 fiches Prestataire réelles (idempotent, pk fixes)
 python manage.py seed_groups          # crée les 4 groupes de rôles (idempotent)
 python manage.py seed_pilot           # résidence pilote + comptes Gestionnaire/Syndic/CS (idempotent)
@@ -163,16 +166,19 @@ python manage.py seed_demo_data       # données + mots de passe de démo (idemp
 # Docker (voir CLAUDE.md §Déploiement Docker et MANUEL_UTILISATION.md pour le détail)
 cp .env.docker.example .env.docker && "adapter SECRET_KEY/DB_PASSWORD"
 docker compose --env-file .env.docker up --build
+
+./smoke.sh                            # smoke test HTTP de bout en bout (dev) — nécessite les 3 commandes seed ci-dessus
+BASE=http://localhost:8090 ./smoke.sh # même chose, contre la stack Docker
 ```
 
 ## Ce qui ne fonctionne pas / dette connue
 
-Voir `RAPPORT_ETAT_DES_LIEUX.md` (état avant Phase 0), `RAPPORT_ANALYSE_CRITIQUE_V2.md` (analyse à jour avec statut de correction) et `TODO.md`/`ROADMAP_V2.md` pour la liste complète et sévérité. En résumé (après P1-1/P1-8 + fiches Prestataire, le 2026-07-23) : résidence(s) réelle(s) et rattachement des comptes prestataires (`Prestataire.utilisateur`) encore à faire, le Syndic peut saisir des relevés sans que ce soit tranché avec le commanditaire, frontend limité à un seul écran sans routeur ni gestion de token JWT côté axios, couverture de test backend toujours incomplète (rien sur `Releve`/`PieceJointe`/l'upload générique), aucune traçabilité/audit trail malgré l'exigence explicite du cahier des charges.
+Voir `RAPPORT_ETAT_DES_LIEUX.md` (état avant Phase 0), `RAPPORT_ANALYSE_CRITIQUE_V2.md` (analyse à jour avec statut de correction) et `TODO.md`/`ROADMAP_V2.md` pour la liste complète et sévérité. En résumé (après le chantier frontend du 2026-07-23) : résidence(s) réelle(s) et rattachement des comptes prestataires (`Prestataire.utilisateur`) encore à faire, le Syndic peut saisir des relevés sans que ce soit tranché avec le commanditaire, pas d'écran Relevés/Pièces jointes ni `/api/prestataires/`, couverture de test backend toujours incomplète (rien sur `Releve`/`PieceJointe`/l'upload générique), aucune suite de tests JS, aucune traçabilité/audit trail malgré l'exigence explicite du cahier des charges.
 
 ## Tests — état actuel
 
 ```
-copro : 32/32 ✅
+copro : 35/35 ✅
   ActionValidationCSPermissionTests        — validation d'une Action (CS/Gestionnaire/Syndic) + faille CS corrigée
   PrestataireModelTests                    — modèle Prestataire distinct du compte User
   IncidentCreationByPrestataireTests       — création d'incident scopée au propre projet/résidence
@@ -181,6 +187,7 @@ copro : 32/32 ✅
   ActionCleanValidationTests               — règle XOR incident/projet (Action.clean()) réellement appliquée (P1-1)
   ProjetFilterTests                        — filterset_fields fonctionne enfin (P1-8, django-filter)
   PrestataireFixtureTests                  — les 4 fiches Prestataire réelles chargées par la fixture
+  MeEndpointTests                          — /api/me/ : rôles/résidences, et projets du prestataire connecté seulement
 ```
 
 Rien sur `Releve`/`PieceJointe`/l'upload générique, ni sur `ProjetViewSet` au-delà du scoping résidence. Tout nouveau code métier doit arriver avec ses tests dans `copro/tests.py` (ou un package `copro/tests/` si le volume le justifie) — au minimum : statut HTTP par rôle, scoping du queryset (rôle + résidence), transitions/validations invalides rejetées.

@@ -358,6 +358,54 @@ class ResidenceScopingTests(APITestCase):
         self.assertEqual(titres, ['Incident A'])
 
 
+class MeEndpointTests(APITestCase):
+    """/api/me/ : le frontend s'en sert pour savoir quels liens de navigation
+    afficher — en particulier, un Prestataire ne peut pas lister /api/projets/
+    (IsGestionnaireOrSyndic exclusif) donc n'a autrement aucun moyen de découvrir
+    l'id de son propre projet pour créer un incident dessus."""
+
+    def setUp(self):
+        for name in ['CS', 'Gestionnaire', 'Syndic', 'Prestataire']:
+            Group.objects.get_or_create(name=name)
+
+        self.residence = Residence.objects.create(nom='Résidence Test')
+
+        self.gestionnaire_user = User.objects.create_user(username='gestionnaire', password='x')
+        self.gestionnaire_user.groups.add(Group.objects.get(name='Gestionnaire'))
+        self.residence.utilisateurs.add(self.gestionnaire_user)
+
+        self.dmr_user = User.objects.create_user(username='dmr', password='x')
+        self.dmr_user.groups.add(Group.objects.get(name='Prestataire'))
+        self.dmr = Prestataire.objects.create(nom='DMR', utilisateur=self.dmr_user)
+        self.projet = Projet.objects.create(
+            type='annuel', residence=self.residence, prestataire=self.dmr,
+            description='Contrat DMR 2026', date_debut=date.today(),
+        )
+
+    def test_gestionnaire_voit_son_role_et_sa_residence(self):
+        self.client.force_authenticate(user=self.gestionnaire_user)
+        response = self.client.get(reverse('me'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['username'], 'gestionnaire')
+        self.assertEqual(response.data['roles'], ['Gestionnaire'])
+        self.assertEqual([r['id'] for r in response.data['residences']], [self.residence.id])
+        self.assertIsNone(response.data['prestataire'])
+
+    def test_prestataire_voit_ses_propres_projets(self):
+        self.client.force_authenticate(user=self.dmr_user)
+        response = self.client.get(reverse('me'))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['prestataire']['nom'], 'DMR')
+        self.assertEqual(
+            [p['id'] for p in response.data['prestataire']['projets']],
+            [self.projet.id],
+        )
+
+    def test_endpoint_requiert_authentification(self):
+        response = self.client.get(reverse('me'))
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
 class ActionCleanValidationTests(APITestCase):
     """Régression P1-1 : la règle XOR incident/projet vivait dans Action.clean(), mais
     ValidationError n'était même pas importé dans models.py et DRF n'appelle jamais

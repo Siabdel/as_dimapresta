@@ -3,17 +3,28 @@
     <Login />
   </div>
   <div v-else>
-    <div class="d-flex justify-content-end align-items-center p-2 border-bottom">
-      <button class="btn btn-sm btn-outline-secondary" @click="auth.logout()">Déconnexion</button>
-    </div>
-    <Dashboard />
+    <Navbar />
+    <router-view />
   </div>
 </template>
 
 <script setup>
-import Dashboard from './components/Dashboard.vue'
+import { watch } from 'vue'
 import Login from './components/Login.vue'
+import Navbar from './components/Navbar.vue'
 import { useAuthStore } from './stores/authStore'
+import { useMeStore } from './stores/meStore'
 
 const auth = useAuthStore()
+const me = useMeStore()
+
+// Récupère le profil (rôles/résidences/prestataire) dès la connexion — y compris au
+// premier chargement si un token valide était déjà en localStorage (rechargement de page).
+watch(
+  () => auth.isAuthenticated,
+  (isAuth) => {
+    if (isAuth) me.fetchMe()
+  },
+  { immediate: true },
+)
 </script>

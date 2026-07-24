@@ -4,12 +4,41 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.views import APIView
 from django.db import models
 from django.utils import timezone
 from django.contrib.contenttypes.models import ContentType
 from .models import Projet, Incident, Action, Releve, PieceJointe
 from .serializers import *
 from .permissions import IsGestionnaireOrSyndic, IsCS
+
+class MeView(APIView):
+    """Profil du compte connecté : rôles + résidences rattachées, utilisé par le
+    frontend pour savoir quels liens de navigation afficher — aucun endpoint
+    /api/projets/ n'est accessible à CS ni Prestataire (IsGestionnaireOrSyndic
+    exclusif, voir ProjetViewSet), donc un Prestataire n'a autrement aucun moyen de
+    découvrir l'id de son propre projet pour créer un incident dessus. `projets`
+    ci-dessous ne contourne pas cette règle : il n'expose que les projets du
+    prestataire *du compte connecté lui-même*, jamais une liste générale."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        data = {
+            'id': user.id,
+            'username': user.username,
+            'roles': list(user.groups.values_list('name', flat=True)),
+            'residences': list(user.residences.values('id', 'nom')) if hasattr(user, 'residences') else [],
+            'prestataire': None,
+        }
+        prestataire = getattr(user, 'prestataire', None)
+        if prestataire is not None:
+            data['prestataire'] = {
+                'id': prestataire.id,
+                'nom': prestataire.nom,
+                'projets': list(prestataire.projets.values('id', 'description')),
+            }
+        return Response(data)
 
 class ProjetViewSet(viewsets.ModelViewSet):
     queryset = Projet.objects.all()
